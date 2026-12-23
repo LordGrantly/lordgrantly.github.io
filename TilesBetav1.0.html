@@ -415,7 +415,6 @@
   </div>
 
   <script>
-    let Rawdmg = 0; // raw damage before defense is applied
     let healcd = 0; // cooldown for healing, in hours
     let SpellSickness = 0; // sickness from casting spells, in hours
     let tileSize = 50;
@@ -581,8 +580,8 @@
         moveCost: 1,       // per tile walked
         attackCost: 1,     // per attack (also used to break crates)
         healCost: 1,       // to heal while it feels safe
-        heal: 1,  
-        defense: 1,         // HP restored by a heal
+        heal: 1,
+        defense: 1,         // damage absorbed before the slime's defense resets next turn
         maxDefense: 1,    // maximum defense value
         safeDistance: 3,
         range: 1,           // how close it has to be to attack the player
@@ -1497,7 +1496,7 @@
       return false;
     }
     function canCastSpell(key) {
-      if (!spellKnown(key) || mana < spellCost(key) + SpellSickness || spellUseless(key)) return false;
+      if (!spellKnown(key) || (!isHpAbility(key) && mana < spellCost(key) + SpellSickness) || spellUseless(key)) return false;
       return hp > spellHpCost(key); // paying with HP can hurt, but never kills you
     }
 
@@ -1511,7 +1510,7 @@
         return;
       }
       pushUndo(null);
-      mana -= spellCost(key) + SpellSickness;
+      if (!isHpAbility(key)) mana -= spellCost(key) + SpellSickness;
       hp -= spellHpCost(key);
       let msg = `Cast ${sp.name}`;
       if (key === 'mend') hp = Math.min(maxHP, hp + spellHeal(key));
@@ -1528,13 +1527,13 @@
           if (!m.bleed) return;
           const dmg = m.bleed.level * m.bleed.turns * 3;
           delete m.bleed;
-          m.hp -= dmg;
+          applyMobDamage(m, dmg);
           burst++;
           if (m.hp <= 0) { removeMob(m); giveDrops(m); }
         });
         msg = `Blood Rupture burst ${burst} bleeding enem${burst === 1 ? 'y' : 'ies'}`;
       }
-      if (spellCost(key) > 1 ) SpellSickness++; 
+      if (!isHpAbility(key) && spellCost(key) > 1) SpellSickness++;
       showMessage(msg);
       renderSpells();
       renderInventory();
@@ -1544,7 +1543,7 @@
     function canCastAt(tile) {
       if (!casting || !spellKnown(casting)) return false;
       const sp = spells[casting];
-      if (mana < spellCost(casting) + SpellSickness || hp <= spellHpCost(casting)) return false;
+      if ((!isHpAbility(casting) && mana < spellCost(casting) + SpellSickness) || hp <= spellHpCost(casting)) return false;
       if (sp.target === 'enemy' && !enemyOn(tile)) return false;
       if (sp.target === 'tile') {
         if (sp.action === 'blink') { if (!tile.CanMoveTo || enemyOn(tile)) return false; } // an empty walkable tile
@@ -1578,9 +1577,9 @@
       const gx = tile.x / tileSize, gy = tile.y / tileSize;
       if (sp.target === 'enemy' && !mobAt(gx, gy)) return;
       pushUndo(null);
-      mana -= spellCost(key) + SpellSickness;
+      if (!isHpAbility(key)) mana -= spellCost(key) + SpellSickness;
       hp -= spellHpCost(key); // Blood arts are paid in HP
-      if (spellCost(key) > 1 ) SpellSickness++;
+      if (!isHpAbility(key) && spellCost(key) > 1) SpellSickness++;
       if (sp.action === 'blink') {
         PlayerX = tile.x;
         PlayerY = tile.y;
@@ -1608,7 +1607,7 @@
           cells.forEach(([dx, dy]) => mobsAt(gx + dx, gy + dy).forEach(m => { if (!targets.includes(m)) targets.push(m); }));
         }
         targets.forEach(mob => {
-          mob.hp -= dmg;
+          applyMobDamage(mob, dmg);
           if (stun > 0 && !mobTypes[mob.type].immuneStun) mob.stun = Math.max(mob.stun || 0, stun); // frozen mobs skip their next turn(s)
           if (key === 'crimsonVolley') applyBleed(mob, weaponStat('bleed') + 1, weaponStat('bleedTurns') || 3);
           if (mob.hp <= 0) {
@@ -1623,7 +1622,7 @@
         }
         if (spellHeal(key) > 0 && key === 'drain') hp = Math.min(maxHP, hp + spellHeal(key));
         if (sp.area || key === 'chain') showMessage(`${sp.name} hit ${targets.length} enem${targets.length === 1 ? 'y' : 'ies'}`);
-        if (mana < spellCost(key) + SpellSickness || hp <= spellHpCost(key)) casting = null; // out of mana / HP: stop aiming
+        if ((!isHpAbility(key) && mana < spellCost(key) + SpellSickness) || hp <= spellHpCost(key)) casting = null; // out of mana / HP: stop aiming
       }
       renderInventory();
       generateVisibleMap();
@@ -1979,6 +1978,7 @@
         maxStamina: grow(t.stamina, sc.stamina),
         range: Math.min(t.maxRange || 99, grow(t.range, sc.range)),
         heal: Math.min(t.maxHeal || 99, grow(t.heal, sc.heal)),
+        maxDefense: grow(t.defense || 0, sc.defense),
         effect,
       };
     }
@@ -1986,6 +1986,17 @@
     // The mob type's settings, with this mob's own scaled hp / damage / stamina
     function mobStats(m) {
       return { ...mobTypes[m.type], hp: m.maxHp, damage: m.damage, stamina: m.maxStamina, range: m.range, heal: m.heal };
+    }
+
+    function applyMobDamage(m, rawDamage) {
+      const damage = Math.max(0, Math.floor(Number(rawDamage) || 0));
+      if (damage === 0) return 0;
+      const defense = Number.isFinite(m.defense) ? Math.max(0, m.defense) : 0;
+      const blocked = Math.min(defense, damage);
+      m.defense = defense - blocked;
+      const dealt = damage - blocked;
+      m.hp -= dealt;
+      return dealt;
     }
 
     // Mobs can be bigger than one tile (size 2 = a 2x2 block). (gx, gy) is the block's top-left tile.
@@ -2017,14 +2028,25 @@
       }));
       const st = scaledStats(type);
       mobs.push({ type, gx, gy, size: mobTypes[type].size || 1, flying: !!mobTypes[type].flying, hp: st.maxHp, maxHp: st.maxHp, damage: st.damage,
-                  stamina: st.maxStamina, maxStamina: st.maxStamina, range: st.range, heal: st.heal, effect: st.effect, dropRolls });
+                  stamina: st.maxStamina, maxStamina: st.maxStamina, range: st.range, heal: st.heal,
+                  defense: st.maxDefense, maxDefense: st.maxDefense, effect: st.effect, dropRolls });
       if (!mobs[mobs.length - 1].flying) mobTiles(mobs[mobs.length - 1]).forEach(([x, y]) => { getOrCreateTile(x, y).Enemy = true; }); // blocks player movement (bats don't)
     }
 
     function setMobs(list) {
       mobs.forEach(m => { if (!m.flying) mobTiles(m).forEach(([x, y]) => { getOrCreateTile(x, y).Enemy = false; }); });
       mobs = list;
-      mobs.forEach(m => { if (!m.flying) mobTiles(m).forEach(([x, y]) => { getOrCreateTile(x, y).Enemy = true; }); });
+      mobs.forEach(m => {
+        const t = mobTypes[m.type];
+        if (t) {
+          if (!Number.isFinite(m.maxDefense)) m.maxDefense = t.maxDefense || t.defense || 0;
+          if (!Number.isFinite(m.defense)) m.defense = m.maxDefense;
+        } else {
+          m.maxDefense = Number.isFinite(m.maxDefense) ? m.maxDefense : 0;
+          m.defense = Number.isFinite(m.defense) ? m.defense : m.maxDefense;
+        }
+        if (!m.flying) mobTiles(m).forEach(([x, y]) => { getOrCreateTile(x, y).Enemy = true; });
+      });
     }
 
     function clearMobs() { setMobs([]); }
@@ -2113,12 +2135,7 @@
       } else {
         dmg += effectLevel('frenzy');       // Blood Frenzy: melee hits deal more
       }
-      Rawdmg = dmg;
-      dmg -= Math.min(mob.defense, dmg);
-      
-      mob.defense = Math.max(0, mob.defense - (Rawdmg - dmg));
-      
-      mob.hp -= dmg;
+      applyMobDamage(mob, dmg);
       // Blood weapons: lifesteal heals you on every hit, and the Blood Bow's arrows make the target bleed
       const steal = weaponStat('lifesteal');
       if (steal > 0) hp = Math.min(maxHP, hp + steal);
@@ -2222,7 +2239,7 @@
           if (m.age % t.grows.damageEvery === 0) m.damage += t.grows.damage;
         }
         if (m.bleed) {
-          m.hp -= m.bleed.level;
+          applyMobDamage(m, m.bleed.level);
           if (--m.bleed.turns <= 0) delete m.bleed;
           if (m.hp <= 0) { removeMob(m); giveDrops(m); return; }
         }
@@ -2759,7 +2776,7 @@
 
     function pushUndo(tileChange) {
       undoStack.push({
-        PlayerX, PlayerY, stamina, hp, mana, minedThisTurn, shotsThisTurn, wingUsed,
+        PlayerX, PlayerY, stamina, hp, mana, SpellSickness, minedThisTurn, shotsThisTurn, wingUsed,
         spellLevels: { ...spellLevels },
         enchantRolls: { ...enchantRolls },
         effects: effects.map(e => ({ ...e })),
@@ -2778,6 +2795,7 @@
       stamina = state.stamina;
       hp = state.hp;
       mana = state.mana;
+      SpellSickness = state.SpellSickness || 0;
       minedThisTurn = state.minedThisTurn;
       shotsThisTurn = state.shotsThisTurn;
       wingUsed = state.wingUsed;
@@ -3299,7 +3317,7 @@
 
       // HUD
       ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-      ctx.fillRect(10, 8, 350, 84);
+      ctx.fillRect(10, 8, 350, 108);
       ctx.fillStyle = 'white';
       ctx.font = '20px sans-serif';
       ctx.fillText(`Stamina: ${stamina} / ${maxStamina}`, 20, 34);
@@ -3307,8 +3325,9 @@
       ctx.fillText(timeLabel(), 20, 60);
       ctx.font = '14px sans-serif';
       ctx.fillText('World seed: ' + worldSeed, 20, 80);
+      ctx.fillText(`Coordinates: ${Math.round(PlayerX / tileSize)}, ${Math.round(PlayerY / tileSize)}`, 20, 102);
 
-      let hudY = 98;
+      let hudY = 120;
       if (maxMana() > 0) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
         ctx.fillRect(10, hudY, 350, 26);
@@ -3386,7 +3405,7 @@
       });
       return {
         version: 1, savedAt: Date.now(),
-        worldSeed, day, hour, PlayerX, PlayerY, hp, stamina, mana, healcd,
+        worldSeed, day, hour, PlayerX, PlayerY, hp, stamina, mana, SpellSickness, healcd,
         minedThisTurn, shotsThisTurn, killCount, lastHitBy, slimeKills, otherKills, wingUsed,
         effects, inventory, equipped, spellLevels, enchantRolls,
         // enchanted items are made on the fly, so save how to rebuild them
@@ -3430,7 +3449,7 @@
       cameraOffsetX = 0; cameraOffsetY = 0;
       inventory = {};
       equipped = { tool: null, weapon: null, head: null, body: null, feet: null, back: null };
-      mana = 0; casting = null; minedThisTurn = false; shotsThisTurn = 0;
+      mana = 0; SpellSickness = 0; casting = null; minedThisTurn = false; shotsThisTurn = 0;
       spellLevels = { manaBolt: 1, mend: 1, cleanse: 1 };
       enchantRolls = {};
       activeEnchanter = null; activeArcane = null; activeMachine = null;
@@ -3471,7 +3490,7 @@
       });
       day = data.day; hour = data.hour;
       PlayerX = data.PlayerX; PlayerY = data.PlayerY;
-      hp = data.hp; stamina = data.stamina; mana = data.mana; healcd = data.healcd || 0;
+      hp = data.hp; stamina = data.stamina; mana = data.mana; SpellSickness = data.SpellSickness || 0; healcd = data.healcd || 0;
       minedThisTurn = !!data.minedThisTurn; shotsThisTurn = data.shotsThisTurn || 0;
       killCount = data.killCount || 0; lastHitBy = data.lastHitBy || [];
       slimeKills = data.slimeKills || 0; otherKills = data.otherKills || 0; wingUsed = !!data.wingUsed;
