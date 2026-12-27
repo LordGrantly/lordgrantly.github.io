@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Tiles_Betav1.0.1</title>
+    <title>Tiles_Mem</title>
     <style>
         #Enemy{
             width : 40px ;
@@ -2953,6 +2953,7 @@ itemData["Giant Core"].boss = true;
     function pushUndo(tileChange) {
       undoStack.push({
         PlayerX, PlayerY, stamina, hp, mana, minedThisTurn, shotsThisTurn, wingUsed,
+        defeatedBosses: { ...defeatedBosses },
         spellLevels: { ...spellLevels },
         enchantRolls: { ...enchantRolls },
         effects: effects.map(e => ({ ...e })),
@@ -2974,6 +2975,7 @@ itemData["Giant Core"].boss = true;
       minedThisTurn = state.minedThisTurn;
       shotsThisTurn = state.shotsThisTurn;
       wingUsed = state.wingUsed;
+      defeatedBosses = state.defeatedBosses;
       spellLevels = state.spellLevels;
       enchantRolls = state.enchantRolls;
       effects = state.effects;
@@ -3581,6 +3583,7 @@ itemData["Giant Core"].boss = true;
         }
       });
       return {
+        	defeatedBosses,
         version: 1, savedAt: Date.now(),
         worldSeed, day, hour, PlayerX, PlayerY, hp, stamina, mana, healcd,
         minedThisTurn, shotsThisTurn, killCount, lastHitBy, slimeKills, otherKills, wingUsed,
@@ -3622,6 +3625,7 @@ itemData["Giant Core"].boss = true;
     // Back to a blank run (does not touch worldSeed)
     function resetState() {
       clearMobs();
+      defeatedBosses = {};
       PlayerX = 100; PlayerY = 100;
       cameraOffsetX = 0; cameraOffsetY = 0;
       inventory = {};
@@ -3665,6 +3669,7 @@ itemData["Giant Core"].boss = true;
         tile.CanMoveTo = t.type === 'plain';
         ['hp', 'maxHp', 'pathValue', 'queue', 'ready', 'rolls'].forEach(k => { if (t[k] !== undefined) tile[k] = t[k]; });
       });
+      defeatedBosses = data.defeatedBosses || {};
       day = data.day; hour = data.hour;
       PlayerX = data.PlayerX; PlayerY = data.PlayerY;
       hp = data.hp; stamina = data.stamina; mana = data.mana; healcd = data.healcd || 0;
